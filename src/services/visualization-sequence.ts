@@ -83,6 +83,54 @@ function getPhaseSpecificCoaching(
       specific = 'Κεφάλι και βλέμμα κοιτάζουν ευθεία μπροστά στον ορίζοντα. Χέρια χαλαρά δίπλα στο σώμα ή ενωμένα μπροστά στο στήθος για ισορροπία. Κορμός ίσιος, στήθος ψηλό, ώμοι πίσω και κάτω μακριά από τα αυτιά, κοιλιά σφιχτή. Λεκάνη οριζόντια και ευθεία. Πόδια όρθια με πέλματα παράλληλα στο άνοιγμα των ισχίων, πατώντας ολόκληρα στο πάτωμα.';
     }
 
+function shortCue(value: string): string {
+  return clean(value).split(' Τεχνική σώματος:')[0];
+}
+
+function changeBetween(exercise: Partial<Exercise>, from: string, to: string, step: number, total: number): string {
+  const identity = norm([exercise.name, exercise.patterns?.join?.(' '), exercise.instructions].filter(Boolean).join(' '));
+  const stage = step === 1
+    ? 'Έναρξη της μετάβασης'
+    : step === total
+      ? 'Ολοκλήρωση της μετάβασης'
+      : step === 2
+        ? 'Συνέχεια της ίδιας μετάβασης'
+        : 'Προσέγγιση της επόμενης θέσης';
+  let bodyMap = 'Κίνησε μόνο τα μέλη και τις αρθρώσεις που πρέπει να αλλάξουν για να φτάσεις από την προηγούμενη στην επόμενη καταγεγραμμένη θέση. Διατήρησε αμετάβλητα τα υπόλοιπα μέλη, τα σημεία στήριξης, τη λαβή και τη θέση του εξοπλισμού.';
+  if (/squat|κάθισ|καθισ|thruster|goblet/.test(identity)) {
+    bodyMap = 'Η αλλαγή αφορά ισχία, γόνατα και αστραγάλους όπως απαιτεί η επόμενη θέση: τα ισχία κινούνται πίσω/κάτω στην κάθοδο ή μπροστά/πάνω στην άνοδο, τα γόνατα ακολουθούν τη φορά των δακτύλων και τα πέλματα μένουν ολόκληρα στο έδαφος. Ο κορμός ακολουθεί ως σταθερό σύνολο.';
+  } else if (/lunge|split squat|προβολ|step.back|knee drive/.test(identity)) {
+    bodyMap = 'Πρώτα μετακινείται το πόδι που περιγράφει η επόμενη θέση και το πέλμα τοποθετείται σταθερά. Κατόπιν τα γόνατα λυγίζουν ή εκτείνονται προς την ακριβή θέση-στόχο· στη μεταφορά σε άρση γονάτου το ελεύθερο πόδι έρχεται μπροστά, ενώ το πέλμα στήριξης μένει σταθερό.';
+  } else if (/hinge|deadlift|rdl|άρση|swing/.test(identity)) {
+    bodyMap = 'Η μεταβολή ξεκινά από τα ισχία: η λεκάνη μετακινείται πίσω στην κάμψη ή μπροστά στην έκταση, τα γόνατα παραμένουν μαλακά και η σπονδυλική στήλη διατηρεί την ίδια ουδέτερη γραμμή. Τα χέρια και το φορτίο ακολουθούν κοντά στο σώμα.';
+  } else if (/row|κωπηλα|pull|έλξ/.test(identity)) {
+    bodyMap = 'Κινήθηκαν οι βραχίονες και οι ωμοπλάτες στη διαδρομή της επόμενης θέσης: οι αγκώνες πλησιάζουν προς τα πίσω στην έλξη ή επιστρέφουν ελεγχόμενα μπροστά. Κορμός, λεκάνη και πέλματα παραμένουν ακίνητα.';
+  } else if (/press|push.up|push up|πιέσ|ώθησ|thruster/.test(identity)) {
+    bodyMap = 'Οι παλάμες ή το φορτίο μετακινούνται προς τη θέση-στόχο και οι αγκώνες εκτείνονται στην ώθηση ή λυγίζουν στην επιστροφή. Οι καρποί μένουν ευθυγραμμισμένοι με τους πήχεις και ο κορμός δεν αλλάζει στήριξη.';
+  } else if (/curl|δικέφα|κάμψη αγκώ/.test(identity)) {
+    bodyMap = 'Η αλλαγή γίνεται στους αγκώνες: οι πήχεις πλησιάζουν τον ώμο στην κάμψη ή απομακρύνονται ελεγχόμενα στην έκταση. Οι βραχίονες μένουν δίπλα στον κορμό, οι καρποί ευθείς και οι ώμοι και ο κορμός σταθεροί.';
+  } else if (/plank|σανίδ|bear|crawl|beast|bird dog|quadruped|kickthrough/.test(identity)) {
+    bodyMap = 'Μετακινείται μόνο το άκρο ή αλλάζει μόνο το σημείο στήριξης που ορίζει η επόμενη θέση. Οι υπόλοιπες παλάμες και τα πέλματα πιέζουν σταθερά, ενώ λεκάνη και θώρακας δεν βυθίζονται ούτε στρίβουν.';
+  } else if (/rotation|rotat|twist|περιστροφ|woodchop/.test(identity)) {
+    bodyMap = 'Ο θώρακας και τα χέρια στρέφονται ελεγχόμενα προς τη θέση-στόχο. Πέλματα και λεκάνη μένουν στη θέση που ορίζουν οι οδηγίες και ο αυχένας ακολουθεί φυσικά τον θώρακα, χωρίς εξαναγκασμένη στροφή.';
+  } else if (/jump|bound|άλμα|burpee|slam/.test(identity)) {
+    bodyMap = 'Ισχία, γόνατα και αστράγαλοι λυγίζουν για φόρτιση ή εκτείνονται για ώθηση σύμφωνα με τη θέση-στόχο. Αν η θέση-στόχος είναι προσγείωση, τα πέλματα έρχονται στο σημείο στήριξης και οι αρθρώσεις απορροφούν την κίνηση.';
+  } else if (/step.up|step up|lateral step|side step|march|βάδισμα/.test(identity)) {
+    bodyMap = 'Το πόδι που οδηγεί μετακινείται πρώτο και το πέλμα πατά πλήρως στο νέο σημείο. Το βάρος περνά σταδιακά σε αυτό το πόδι· το άλλο πόδι κινείται μόνο όπως απαιτεί η θέση-στόχος.';
+  } else if (/calf raise|γάμπ/.test(identity)) {
+    bodyMap = 'Οι αστράγαλοι κάνουν την αλλαγή: οι φτέρνες σηκώνονται στην άνοδο ή κατεβαίνουν στην επιστροφή. Γόνατα, ισχία και κορμός παραμένουν σταθερά και η πίεση μένει στη βάση των δακτύλων.';
+  } else if (/hip thrust|glute bridge|γέφυρα/.test(identity)) {
+    bodyMap = 'Η λεκάνη κινείται προς τα πάνω με πίεση των πελμάτων και σύσπαση των γλουτών ή χαμηλώνει ελεγχόμενα στην επιστροφή. Πέλματα και ωμοπλάτες παραμένουν σταθερά, χωρίς υπερέκταση της μέσης.';
+  }
+  const fromCue = shortCue(from);
+  const toCue = shortCue(to);
+  const stageRule = step === 1
+    ? 'Σε αυτό το καρέ ξεκινά μόνο η αλλαγή από την προηγούμενη θέση.'
+    : step === total
+      ? 'Σε αυτό το καρέ ολοκληρώνεται η μετάβαση και το σώμα φτάνει ακριβώς στην επόμενη περιγραφόμενη θέση.'
+      : 'Σε αυτό το καρέ η ίδια αλλαγή συνεχίζεται και πρέπει να φαίνεται καθαρά διαφορετική από το προηγούμενο, χωρίς να έχει φτάσει ακόμη στην τελική θέση.';
+  return `${stage}. Από «${fromCue}» προς «${toCue}». ${stageRule} ${bodyMap} Μην προσθέσεις άλλη κίνηση, μέλος ή περιστροφή.`;
+}
     return {
       pose: `Αρχική θέση προετοιμασίας: ${specific} ${rawCue ? `[Οδηγία άσκησης: ${clean(rawCue)}]` : ''}`,
       change: 'Αρχική σταθεροποίηση του σώματος πριν από την έναρξη της επανάληψης. Όλα τα μέλη του σώματος είναι τοποθετημένα στη σταθερή ουδέτερη βάση.',
@@ -175,6 +223,8 @@ function promptFor(
   index: number,
   total: number
 ): string {
+  const phaseCue = phase.poseDescription;
+  const transition = `Προηγούμενο καρέ: ${previous || 'αρχική προετοιμασία'}. Επόμενη καταγεγραμμένη θέση: ${next || 'ολοκλήρωση της επανάληψης'}. Διατήρησε ακριβώς την ίδια γωνία και απόσταση κάμερας, κάδρο, προοπτική, φωτισμό, φόντο και ταυτότητα μοντέλου με το συνημμένο εγκεκριμένο πρότυπο.`;
   return [
     lockedVisualPrompt(exercise, phase.poseDescription, profile),
     `Frame ${index + 1} of ${total}. ${phase.label}.`,
@@ -199,6 +249,19 @@ export function buildVisualization(
 ): VisualizationSequence {
   const profile = modelProfileFor(exercise);
   const reference = VISUAL_REFERENCES[profile];
+  const raw = Array.isArray(sourceFrames) && sourceFrames.length ? sourceFrames : derivedSource(exercise);
+  const cues = uniqueFrames(raw);
+  const start = deriveStart(exercise, raw);
+  const interior = cues.filter((x, index) => {
+    const label = norm(x.label);
+    const markedStart = index === 0 && /^(αρχικη θεση|αρχη|start|setup)/.test(label);
+    return !markedStart && norm(x.cue) !== norm(start);
+  });
+
+  if (!interior.length) {
+    const fallback = sentences(exercise.instructions || exercise.description).slice(1);
+    for (const cue of fallback) interior.push({ label: 'Εκτέλεση', cue });
+  }
   const complexity = classifyExerciseComplexity(exercise);
   const name = norm([exercise.name, exercise.title, exercise.id].filter(Boolean).join(' '));
 
@@ -211,6 +274,67 @@ export function buildVisualization(
     reuseFrame?: number;
   }
 
+  const expanded: { label: string; poseDescription: string; changeFromPrevious: string; nextPosition?: string }[] = [];
+  const startPhase = {
+    ...base[0],
+    changeFromPrevious:
+      'Αρχική θέση της επανάληψης. Δεν έχει προηγηθεί κίνηση. Σταθεροποίησε πρώτα πέλματα ή σημεία στήριξης, κορμό και λαβή εξοπλισμού.',
+    nextPosition: base[1]?.poseDescription,
+  };
+  expanded.push(startPhase);
+
+  const bridgeBudget = Math.max(1, Math.floor((99 - base.length) / Math.max(1, base.length - 1)));
+  const bridges = Math.min(bridgeCount(exercise, base.length), bridgeBudget);
+
+  for (let i = 1; i < base.length; i++) {
+    const prev = base[i - 1];
+    const nxt = base[i];
+    for (let step = 1; step <= bridges; step++) {
+      const actualPrevious = expanded[expanded.length - 1].poseDescription;
+      const delta = changeBetween(exercise, actualPrevious, nxt.poseDescription, step, bridges);
+      const cue = `${delta} Η στάση μετακινείται ομαλά από το προηγούμενο καρέ προς την επόμενη καταγεγραμμένη θέση.`;
+      expanded.push({
+        label: `${prev.label} → ${nxt.label} · ενδιάμεσο ${step}/${bridges}`,
+        poseDescription: detailedCue(exercise, cue, `${prev.label} ${nxt.label}`),
+        changeFromPrevious: delta,
+        nextPosition: nxt.poseDescription,
+      });
+    }
+    expanded.push({
+      ...nxt,
+      changeFromPrevious: changeBetween(exercise, expanded[expanded.length - 1].poseDescription, nxt.poseDescription, bridges, bridges),
+      nextPosition: base[i + 1]?.poseDescription,
+    });
+  }
+
+  const total = expanded.length + 1;
+  const frames: FrameItem[] = expanded.map((phase, i) => ({
+    frame: i + 1,
+    label: phase.label,
+    poseDescription: phase.poseDescription,
+    changeFromPrevious: phase.changeFromPrevious,
+    transitionDescription: phase.changeFromPrevious,
+    referenceProfile: profile,
+    referenceImage: reference.url,
+    referenceSha256: reference.sha256,
+    sameImageAs: null,
+    prompt: promptFor(exercise, profile, phase, i, total, expanded[i - 1]?.poseDescription, phase.nextPosition),
+  }));
+
+  frames.push({
+    frame: total,
+    label: 'Τελική επαναφορά — ίδια με την αρχική θέση',
+    poseDescription: frames[0].poseDescription,
+    changeFromPrevious:
+      'Ολοκλήρωσε την αντίστροφη τροχιά και επέστρεψε ακριβώς στην αρχική θέση, με τα ίδια σημεία στήριξης, λαβή, εξοπλισμό και ουδέτερη στάση.',
+    transitionDescription:
+      'Επανάφερε το σώμα ακριβώς στην αρχική θέση. Δεν δημιουργείται νέα εικόνα· χρησιμοποιείται αυτούσια η εικόνα του Frame 1.',
+    referenceProfile: profile,
+    referenceImage: reference.url,
+    referenceSha256: reference.sha256,
+    sameImageAs: 1,
+    prompt:
+      'REUSE THE EXACT IMAGE FILE GENERATED FOR FRAME 1. Do not generate or alter another model, pose, camera, equipment or background.',
   const generatedPhases: RawPhase[] = [];
 
   // Ειδική μεταχείριση για το Squat: Ακριβώς 5 καρέ όπως ζητήθηκε
@@ -541,10 +665,11 @@ export function buildVisualization(
     referenceImage: reference.url,
     referenceSha256: reference.sha256,
     promptTemplate:
-      'MANDATORY SOFIA VISUAL REFERENCE LOCK — attach this exact approved model-and-studio photo ' +
+      'MANDATORY SOFIA VISUAL REFERENCE LOCK — attach this exact approved model-and-studio photo as an input image, not a text-only URL: ' +
       reference.url +
       ' (SHA-256 ' +
       reference.sha256 +
+      '). Use that person and that background only. Preserve identity, facial features, hair, body proportions, skin tone, clothing, shoes and studio. Lock the camera to the attached reference: same height, distance, horizontal angle, lens perspective, orientation, crop and full-body framing. The camera is fixed: no pan, tilt, orbit, zoom, rotation, reframing or background change. Generate one distinct image for each numbered pose. If the reference cannot be attached, stop. The final frame with sameImageAs must reuse the source image file exactly and must not be generated again.',
       '). Use that person and that background only. Preserve the exact same identity, facial features, hair, proportions, clothes, shoes, studio lighting and framing in every frame. Camera angle is strictly locked at 45 degrees oblique (neither straight-on front nor fully side profile). Generate one image for one frame from its poseDescription; never invent another model, lighting or background. Generate new images only for unique outward movement frames. Every return phase must reuse the same outward frame images in reverse order via sameImageAs; never generate a new return image. The final frame must reuse Frame 1 exactly.',
     fixedVisualContext:
       'Μοντέλο, ρούχα, παπούτσια, φωτεινότητα, περιβάλλον και γωνία λήψης 45 μοιρών (στη μέση λοξά, ούτε τελείως πλάγια ούτε από μπροστά) παραμένουν ακριβώς απαράλλαχτα όπως στην εγκεκριμένη φωτογραφία αναφοράς. Αλλάζει μόνο η αναλυτική στάση και η μετατόπιση των μελών του σώματος που περιγράφεται σε κάθε καρέ.',
@@ -557,6 +682,7 @@ export function buildVisualization(
 
 export function ensureVisualization(exercise: Partial<Exercise> = {}): Exercise {
   const current = exercise.visualization;
+  const complete =
   const isValid =
     current?.version === 3 &&
     Array.isArray(current.frames) &&
