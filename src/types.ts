@@ -15,6 +15,7 @@ export interface FrameItem {
   referenceSha256: string;
   sameImageAs: number | null;
   prompt: string;
+  imageUrl?: string;
 }
 
 export interface VisualizationSequence {
@@ -58,6 +59,7 @@ export interface Exercise {
   requiresCoachReview?: boolean;
   reviewStatus?: 'pending' | 'approved' | 'rejected';
   approvedBySofia?: boolean;
+  approvalState?: 'pending_approval' | 'approved' | 'rejected';
   imageStatus?: string;
   newConcept?: boolean;
   patterns?: string[];

@@ -11,6 +11,13 @@ import {
   reviewCounts,
 } from './services/review-system';
 import { FramePlayer } from './components/FramePlayer';
+import { PendingVisualBatch } from './components/PendingVisualBatch';
+import { firstPendingVisualPlans, mirrorExerciseSequence } from './services/pending-visual-batch';
+import { MotionValidation } from './components/MotionValidation';
+import { VISUAL_REFERENCES, modelProfileFor } from './services/visual-reference-lock';
+import { SofiaAICoach } from './components/SofiaAICoach';
+import { HomeAICoachPanel } from './components/HomeAICoachPanel';
+import { AppExperience } from './components/AppExperience';
 
 const STORE_KEY = 'sofia_personal_trainer_v3';
 
@@ -133,14 +140,26 @@ export const App: React.FC = () => {
         } catch {
           originalExercises = [];
         }
+        // User-authored 50 HIIT / Functional exercises are bundled separately:
+        // no overwrites or changes to existing approved exercise records.
+        const hiitResponse = await fetch('/data/hiit-50-pending.json', { cache: 'no-cache' });
+        if (!hiitResponse.ok) throw new Error('HIIT 50 HTTP ' + hiitResponse.status);
+        const hiitExercises: Exercise[] = await hiitResponse.json();
+        if (!Array.isArray(hiitExercises) || hiitExercises.length !== 50 ||
+            hiitExercises.some((exercise) =>
+              !exercise.id.startsWith('sofia-hiit-2026-') ||
+              !exercise.visualization ||
+              exercise.visualization.frames.length !== exercise.visualization.frameCount)) {
+          throw new Error('Μη έγκυρη παρτίδα 50 HIIT ασκήσεων');
+        }
 
         const exercises: Exercise[] = (data.slice(0, 4).flat() as Exercise[]).map(ensureVisualization);
         const programs: Program[] = data[4];
 
-        setBaseExercises([...exercises, ...originalExercises.map(ensureVisualization)]);
+        setBaseExercises([...exercises, ...originalExercises.map(ensureVisualization), ...hiitExercises.map(ensureVisualization)]);
         setBasePrograms(programs);
 
-        const totalCustom = originalExercises.length + 208;
+        const totalCustom = originalExercises.length + hiitExercises.length + 208;
         showNotice(
           `Φορτώθηκαν 100 κανονικές ασκήσεις, ${totalCustom} Custom ασκήσεις και τα 10 προγράμματα των 60 λεπτών.`
         );
@@ -162,6 +181,29 @@ export const App: React.FC = () => {
       showNotice('Αδυναμία αποθήκευσης: ' + e.message + ' · Εξαγάγετε αντίγραφο και ελέγξτε τη χωρητικότητα.');
       return false;
     }
+  };
+
+  const handleGeneratedExerciseSave = (exercise: Exercise) => {
+    const normalized = ensureVisualization({
+      ...exercise,
+      custom: true,
+      newConcept: true,
+      requiresCoachReview: true,
+      reviewStatus: 'pending',
+    });
+    const nextState: AppState = {
+      ...userState,
+      exercises: [...userState.exercises.filter((item) => item.id !== normalized.id), normalized],
+    };
+    if (!saveUserState(nextState)) return;
+    setMode(normalized.discipline === 'pilates' || normalized.trainingType === 'reformer' ? 'pilates' : 'functional');
+    const stretchText = norm([normalized.category, normalized.name, normalized.goal].join(' '));
+    setTab(/stretch|mobility|διατα|κινητικο/.test(stretchText) ? 'stretches' : 'exercises');
+    setSelectedProgramId(null);
+    setQueueOnly(false);
+    setShowConcepts(true);
+    setSelectedExerciseId(normalized.id);
+    showNotice('Η νέα άσκηση αποθηκεύτηκε σε αναμονή έγκρισης, με τα καρέ και τα prompts της.');
   };
 
   // Sync reviews to localStorage
@@ -198,6 +240,8 @@ export const App: React.FC = () => {
       items.set(x.id, { ...items.get(x.id), ...x });
     }
     return [...items.values()]
+      // A stale browser-local copy must never resurrect the deleted Zevara entry.
+      .filter((x) => x.id !== 'hybrid-zev')
       .filter((x) => !x.requiresCoachReview || reviewStatus(x.id, reviews) !== 'rejected')
       .map((x) =>
         x.requiresCoachReview
@@ -497,8 +541,16 @@ export const App: React.FC = () => {
   const currentSelectedExercise = useMemo(() => {
     if (!selectedExerciseId) return null;
     const found = currentCatalog.find((x) => x.id === selectedExerciseId);
-    return found ? ensureVisualization(found) : null;
-  }, [selectedExerciseId, currentCatalog]);
+    if (!found) return null;
+    const normalized = ensureVisualization(found);
+    // Detail prompts, progress, thumbnails and player must share ONE sequence.
+    // In pending Custom / Advanced exercises the original authored prompts
+    // are preserved while return frames are strict image aliases.
+    if ((normalized.id.startsWith('hybrid-') || ['sofia-original-001', 'sofia-original-002'].includes(normalized.id)) && normalized.visualization && reviewStatus(normalized.id, reviews) === 'pending') {
+      return { ...normalized, visualization: mirrorExerciseSequence(normalized.visualization) };
+    }
+    return normalized;
+  }, [selectedExerciseId, currentCatalog, reviews]);
 
   // Selected program for detail view
   const currentSelectedProgram = useMemo(() => {
@@ -536,12 +588,19 @@ export const App: React.FC = () => {
   return (
     <div id="app" className="max-w-[1250px] mx-auto p-4 md:p-6 w-full">
       {/* Top Header */}
-      <header className="flex items-center justify-between gap-4 border-b border-[#25334d] pb-4 mb-4">
-        <div className="brand cursor-pointer" onClick={handleBackToHome}>
-          <small className="tracking-widest text-[#8da7c9] font-medium uppercase text-xs">
-            PERSONAL TRAINER STUDIO
-          </small>
-          <h1 className="text-3xl font-extrabold tracking-widest text-white">SOFIA</h1>
+      <header id="appHeader" className={selectedExerciseId ? 'hidden' : 'flex items-center justify-between gap-4 border-b border-[#323232] pb-4 mb-4'}>
+        <div className="brand flex min-w-0 cursor-pointer items-center gap-3" onClick={handleBackToHome} title="Μπέμπα μου Personal AI Studio">
+          <img
+            src="/images/bemba-mou-app-icon-192.jpg"
+            alt=""
+            width="48"
+            height="48"
+            className="h-12 w-12 shrink-0 rounded-xl object-cover ring-1 ring-amber-300/70"
+          />
+          <div className="min-w-0">
+            <small className="tracking-widest text-[#a4a4a4] font-medium uppercase text-xs">MPEMPA MOU · AI STUDIO</small>
+            <h1 className="truncate font-extrabold text-white">Μπέμπα μου</h1>
+          </div>
         </div>
 
         <div className="flex items-center gap-3">
@@ -561,29 +620,41 @@ export const App: React.FC = () => {
             type="button"
             title="Φωνητική αναζήτηση"
             onClick={handleVoiceSearch}
-            className="flex items-center gap-1.5 bg-[#1b3457] border-[#3e6899] text-white hover:border-[#83b8ff]"
+            className="flex items-center gap-1.5 bg-[#313131] border-[#636363] text-white hover:border-[#b2b2b2]"
           >
-            🎙 Αναζήτηση με φωνή
+            <span aria-hidden="true">🎙</span><span className="hidden sm:inline"> Αναζήτηση με φωνή</span>
           </button>
         </div>
       </header>
 
+      {!selectedExerciseId && <AppExperience />}
+
       {/* Notice Message Area */}
-      {notice && (
+      {notice && !selectedExerciseId && (
         <div
           id="notice"
           role="status"
           aria-live="polite"
-          className="p-3 my-3 bg-[#112338] border border-[#2b4c73] rounded-xl text-[#94d4b2] text-sm font-medium transition-all"
+          className="p-3 my-3 bg-[#212121] border border-[#484848] rounded-xl text-[#c4c4c4] text-sm font-medium transition-all"
         >
           {notice}
         </div>
       )}
 
+      {/* Compact global reference lock notice */}
+      {!selectedExerciseId && <details className="reference-lock-notice">
+        <summary><span aria-hidden="true">🔒</span><span>ATHLETICO reference · 45°</span><span className="reference-lock-state">Ενεργό</span></summary>
+        <div className="reference-lock-details">
+          <strong>Κλειδωμένη οπτική αναφορά</strong>
+          <p>Χρησιμοποίησε αποκλειστικά το εγκεκριμένο μοντέλο ATHLETICO για κάθε άσκηση, με τα ίδια χαρακτηριστικά, ρούχα, παπούτσια, studio, φωτισμό και κάμερα 45°. Στις συνδυαστικές ασκήσεις χρησιμοποιούνται και τα δύο εγκεκριμένα μοντέλα.</p>
+        </div>
+      </details>}
+
       <main className="mt-2">
         {/* WELCOME SECTION */}
         {!mode && (
           <section id="welcome" className="py-4">
+            <HomeAICoachPanel onSaveExercise={handleGeneratedExerciseSave} />
             <h2 className="text-2xl font-bold text-white mb-1">Επίλεξε προπόνηση</h2>
             <p className="muted text-slate-400 mb-6">
               Δύο ξεχωριστές βιβλιοθήκες. Οι ασκήσεις εμφανίζονται μόνο μετά από αναζήτηση.
@@ -670,9 +741,27 @@ export const App: React.FC = () => {
                   </button>
                 </nav>
 
+                {mode === 'functional' && tab === 'exercises' && (
+                  <PendingVisualBatch
+                    concepts={[...baseExercises.filter((ex) => ex.id.startsWith('hybrid-')), ...conceptExercises.filter((ex) => ['sofia-original-001', 'sofia-original-002'].includes(ex.id))]}
+                    reviews={reviews}
+                    onOpenExercise={jumpToExerciseFromProgram}
+                  />
+                )}
+
+                {mode === 'functional' && tab === 'exercises' && (
+                  <PendingVisualBatch
+                    concepts={baseExercises.filter((ex) => ex.id.startsWith('sofia-hiit-2026-'))}
+                    reviews={reviews}
+                    onOpenExercise={jumpToExerciseFromProgram}
+                    max={50}
+                    label="SOFIA HIIT 50 — Custom / Advanced (Προς Έγκριση)"
+                  />
+                )}
+
                 {/* Functional Concept Review Toggles */}
                 {mode === 'functional' && (
-                  <div className="bg-[#121e31] border border-[#2a3c57] rounded-xl p-3 mb-5 space-y-2">
+                  <div className="bg-[#1d1d1d] border border-[#3a3a3a] rounded-xl p-3 mb-5 space-y-2">
                     <label id="conceptsLabel" className="flex items-center gap-2 cursor-pointer text-sm text-slate-200">
                       <input
                         id="concepts"
@@ -708,7 +797,7 @@ export const App: React.FC = () => {
                     </label>
 
                     {activeReviewCounts.pending > 0 && (
-                      <p id="reviewCounts" className="muted text-xs text-[#a3c3e8] pt-1" role="status">
+                      <p id="reviewCounts" className="muted text-xs text-[#bfbfbf] pt-1" role="status">
                         Custom ασκήσεις: {activeReviewCounts.pending} σε αναμονή · {activeReviewCounts.approved} εγκεκριμένες · {activeReviewCounts.rejected} απορρίφθηκαν
                       </p>
                     )}
@@ -717,7 +806,7 @@ export const App: React.FC = () => {
 
                 {/* Search & Filter Panel (for exercises & stretches) */}
                 {(tab === 'exercises' || tab === 'stretches') && (
-                  <section id="searchPanel" className="bg-[#132034] p-4 rounded-xl border border-[#2f4360] mb-6">
+                  <section id="searchPanel" className="bg-[#1f1f1f] p-4 rounded-xl border border-[#414141] mb-6">
                     <div className="filters grid grid-cols-1 md:grid-cols-3 gap-3 mb-3">
                       <label className="text-xs text-slate-300 font-medium">
                         Μυϊκή ομάδα
@@ -728,7 +817,7 @@ export const App: React.FC = () => {
                             setSelectedMuscle(e.target.value);
                             setLimit(20);
                           }}
-                          className="w-full mt-1.5 p-2.5 rounded-lg bg-[#0e1726] border border-[#374c6b] text-white text-sm"
+                          className="w-full mt-1.5 p-2.5 rounded-lg bg-[#161616] border border-[#4a4a4a] text-white text-sm"
                         >
                           <option value="">Όλες</option>
                           {availableMuscles.map((m) => (
@@ -748,7 +837,7 @@ export const App: React.FC = () => {
                             setSelectedEquipment(e.target.value);
                             setLimit(20);
                           }}
-                          className="w-full mt-1.5 p-2.5 rounded-lg bg-[#0e1726] border border-[#374c6b] text-white text-sm"
+                          className="w-full mt-1.5 p-2.5 rounded-lg bg-[#161616] border border-[#4a4a4a] text-white text-sm"
                         >
                           <option value="">Όλος ο εξοπλισμός</option>
                           {availableEquipment.map((eq) => (
@@ -768,7 +857,7 @@ export const App: React.FC = () => {
                             setSelectedLevel(e.target.value);
                             setLimit(20);
                           }}
-                          className="w-full mt-1.5 p-2.5 rounded-lg bg-[#0e1726] border border-[#374c6b] text-white text-sm"
+                          className="w-full mt-1.5 p-2.5 rounded-lg bg-[#161616] border border-[#4a4a4a] text-white text-sm"
                         >
                           <option value="">Όλα</option>
                           <option value="Beginner">Beginner</option>
@@ -789,7 +878,7 @@ export const App: React.FC = () => {
                           setSearchQuery(e.target.value);
                           setLimit(20);
                         }}
-                        className="w-full mt-1.5 p-3 rounded-lg bg-[#0e1726] border border-[#374c6b] text-white text-sm"
+                        className="w-full mt-1.5 p-3 rounded-lg bg-[#161616] border border-[#4a4a4a] text-white text-sm"
                       />
                     </label>
 
@@ -809,25 +898,52 @@ export const App: React.FC = () => {
                   {filteredExercises.slice(0, limit).map((x) => {
                     const equipStr = getEquipmentList(x).join(' · ') || 'Βάρος σώματος';
                     const isPendingReview = x.custom && x.requiresCoachReview;
+                    const cardProfile = modelProfileFor(x);
+                    const cardAthleteRef = VISUAL_REFERENCES[cardProfile];
                     return (
-                      <article key={x.id} className="card">
-                        <span className={`badge ${isPendingReview ? 'warning-badge' : ''}`}>
-                          {x.custom ? 'CUSTOM · ADVANCED' : x.requiresCoachReview ? 'ΥΠΟ ΑΞΙΟΛΟΓΗΣΗ' : x.level || '—'}
-                        </span>
-                        <h3>{getExerciseName(x)}</h3>
-                        <p>{x.custom ? (x.category || 'Full Body') + ' · ' : ''}{equipStr}</p>
-                        {isPendingReview && (
-                          <small className="warning text-xs text-amber-300 font-medium">
-                            Υπό αξιολόγηση προπονητή
-                          </small>
-                        )}
+                      <article key={x.id} className="card flex flex-col justify-between">
+                        <div>
+                          <div className="flex items-center justify-between gap-1 mb-1">
+                            <span className={`badge ${isPendingReview ? 'warning-badge' : ''}`}>
+                              {x.custom ? 'CUSTOM · ADVANCED' : x.requiresCoachReview ? 'ΥΠΟ ΑΞΙΟΛΟΓΗΣΗ' : x.level || '—'}
+                            </span>
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800">
+                              45° λοξά
+                            </span>
+                          </div>
+                          <h3>{getExerciseName(x)}</h3>
+                          <p>{x.custom ? (x.category || 'Full Body') + ' · ' : ''}{equipStr}</p>
+                          {isPendingReview && (
+                            <small className="warning text-xs text-amber-300 font-medium block my-1">
+                              Υπό αξιολόγηση προπονητή
+                            </small>
+                          )}
+
+                          {/* ΕΝΣΩΜΑΤΩΜΕΝΟ ΜΟΝΤΕΛΟ ΑΝΑΦΟΡΑΣ */}
+                          <div className="athlete-reference">
+                            <img
+                              src={cardAthleteRef.url}
+                              alt={cardAthleteRef.athleteTitleGreek}
+                              className="athlete-reference-image"
+                            />
+                            <div className="athlete-reference-copy">
+                              <span className="athlete-reference-title" title={cardAthleteRef.athleteTitleGreek}>
+                                {cardProfile === 'female' ? 'Αθλήτρια ATHLETICO' : 'Αθλητής ATHLETICO'}
+                              </span>
+                              <span className="athlete-reference-caption">
+                                Επίσημη αναφορά
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
                         <button
                           type="button"
                           onClick={() => {
                             setSelectedExerciseId(x.id);
                             window.scrollTo({ top: 0, behavior: 'instant' });
                           }}
-                          className="mt-auto"
+                          className="mt-3 w-full"
                         >
                           Προβολή άσκησης
                         </button>
@@ -841,7 +957,7 @@ export const App: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setLimit((prev) => prev + 20)}
-                      className="px-6 py-3 font-medium bg-[#1d3557] border-[#456b9c]"
+                      className="px-6 py-3 font-medium bg-[#323232] border-[#666666]"
                     >
                       Περισσότερες ασκήσεις
                     </button>
@@ -849,7 +965,7 @@ export const App: React.FC = () => {
                 )}
 
                 {filteredExercises.length === 0 && (
-                  <div className="p-8 text-center bg-[#132034] rounded-xl border border-[#27384e] text-slate-300">
+                  <div className="p-8 text-center bg-[#1f1f1f] rounded-xl border border-[#363636] text-slate-300">
                     Δεν βρέθηκαν ασκήσεις. Αλλάξτε κριτήρια ή εισαγάγετε αρχείο JSON.
                   </div>
                 )}
@@ -858,17 +974,130 @@ export const App: React.FC = () => {
 
             {/* DETAILED EXERCISE VIEW */}
             {selectedExerciseId && currentSelectedExercise && (
-              <article id="detail" className="card max-w-[980px] mx-auto p-6 bg-[#142136] border border-[#314560] rounded-2xl">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedExerciseId(null);
-                    window.scrollTo({ top: 0, behavior: 'instant' });
-                  }}
-                  className="sticky top-4 z-10 bg-[#28558b] hover:bg-[#346cb0] border-[#6ea1dc] text-white font-medium mb-6"
-                >
-                  ← Επιστροφή στις ασκήσεις
-                </button>
+              <article id="detail" className="card max-w-[980px] mx-auto p-6 bg-[#202020] border border-[#434343] rounded-2xl">
+                {/* Visualization Sequence and Frame Player */}
+                {currentSelectedExercise.visualization && (() => {
+                  const rawProf = currentSelectedExercise.visualization.referenceProfile;
+                  const detailProfile: 'female' | 'male' =
+                    rawProf === 'male' || rawProf === 'female' ? rawProf : modelProfileFor(currentSelectedExercise);
+                  const detailAthleteRef = VISUAL_REFERENCES[detailProfile];
+
+                  return (
+                    <section className="visualization-sequence mt-0">
+
+
+                      {/* Interactive Frame Player with Visual Image Support */}
+                      <FramePlayer
+                        sequence={currentSelectedExercise.visualization}
+                        exerciseId={currentSelectedExercise.id}
+                      />
+                      <button type="button" onClick={() => { setSelectedExerciseId(null); window.scrollTo({ top: 0, behavior: 'instant' }); }} className="bg-[#4f4f4f] hover:bg-[#656565] border-[#9a9a9a] text-white font-medium my-3">
+                        ← Επιστροφή στις ασκήσεις
+                      </button>
+                    {/* Collapsible details for each frame */}
+                    <div className="space-y-2 my-6">
+                      <h4 className="text-sm font-semibold text-slate-200 uppercase tracking-wide">
+                        Αναλυτικά καρέ & Prompts
+                      </h4>
+                      {currentSelectedExercise.visualization.frames.map((frame) => (
+                        <details key={frame.frame}>
+                          <summary>
+                            Frame {frame.frame} — {frame.label}
+                          </summary>
+                          <p>
+                            <strong>Στάση σώματος: </strong>
+                            {frame.poseDescription}
+                          </p>
+                          <p>
+                            <strong>Αλλαγή από το προηγούμενο καρέ: </strong>
+                            {frame.changeFromPrevious || frame.transitionDescription}
+                          </p>
+                          {frame.sameImageAs && (
+                            <p className="text-amber-300 font-medium">
+                              Δεν παράγεται νέα εικόνα. Χρησιμοποιείται αυτούσια η εικόνα του Frame {frame.sameImageAs}.
+                            </p>
+                          )}
+                          <details className="mt-2 bg-[#131313] border-[#2d2d2d]">
+                            <summary className="text-xs text-sky-300">Πλήρες prompt για το AI</summary>
+                            <p className="text-xs font-mono text-slate-300 whitespace-pre-wrap">{frame.prompt}</p>
+                          </details>
+                        </details>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleExportPrompts(currentSelectedExercise)}
+                      className="bg-[#383838] border-[#6e6e6e] text-white hover:border-sky-300"
+                    >
+                      Λήψη prompts όλων των καρέ (.txt)
+                    </button>                      {/* ΕΝΣΩΜΑΤΩΜΕΝΗ ΚΑΡΤΑ ΑΝΑΦΟΡΑΣ ΜΟΝΤΕΛΟΥ & ΑΣΦΑΛΙΣΤΙΚΗ ΔΙΚΛΕΙΔΑ */}
+                      <div className="my-4 p-4 rounded-2xl bg-gradient-to-r from-[#171717] via-[#222222] to-[#171717] border-2 border-amber-500 shadow-2xl">
+                        <div className="flex flex-col md:flex-row items-center gap-5">
+                          <div className="relative shrink-0 w-36 h-48 rounded-xl overflow-hidden border-2 border-amber-400 shadow-2xl bg-black">
+                            <img
+                              src={detailAthleteRef.url}
+                              alt={detailAthleteRef.athleteTitleGreek}
+                              className="w-full h-full object-cover object-top"
+                            />
+                            <div className="absolute top-1 left-1 right-1 bg-black/90 text-[10px] text-amber-300 font-extrabold px-1.5 py-0.5 rounded text-center tracking-wider uppercase">
+                              Επίσημη Αναφορά
+                            </div>
+                            <div className="absolute bottom-1 left-1 right-1 bg-black/85 text-[10px] text-sky-200 font-bold px-1 py-0.5 rounded text-center">
+                              📐 Λήψη 45°
+                            </div>
+                          </div>
+
+                          <div className="flex-1 space-y-2 text-left">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="px-2 py-0.5 text-xs font-bold rounded bg-amber-950 text-amber-200 border border-amber-600">
+                                {detailAthleteRef.athleteName}
+                              </span>
+                              <span className="px-2 py-0.5 text-xs font-semibold rounded bg-sky-950 text-sky-200 border border-sky-700">
+                                Studio ATHLETICO
+                              </span>
+                              <span className="px-2 py-0.5 text-xs font-semibold rounded bg-emerald-950 text-emerald-200 border border-emerald-600">
+                                45° Λοξή Οπτική Γωνία
+                              </span>
+                            </div>
+
+                            <p className="text-xs text-slate-200 leading-relaxed font-medium">
+                              <strong className="text-amber-300 font-extrabold uppercase">ΥΠΟΧΡΕΩΤΙΚΟ ΜΟΝΤΕΛΟ ΑΝΑΦΟΡΑΣ:</strong> Στην άσκηση αυτή έχει ανατεθεί ως σημείο αναφοράς αποκλειστικά το συγκεκριμένο μοντέλο ({detailProfile === 'male' ? 'Άνδρας Αθλητής' : 'Γυναίκα Αθλήτρια'}). Οποιοσδήποτε χειριστής επιχειρήσει ή εξουσιοδοτηθεί να προβεί σε αλλαγές ή παραγωγή εικόνων, υποχρεούται αυστηρά να χρησιμοποιήσει αποκλειστικά αυτό το μοντέλο, με τα ίδια ρούχα ({detailAthleteRef.outfitGreek}), στον ίδιο χώρο studio ATHLETICO και με σταθερή λήψη 45 μοιρών (στη μέση λοξά).
+                            </p>
+
+                            <div className="p-2.5 rounded-lg bg-black/40 border border-amber-500/40 text-[11px] text-amber-200 font-semibold flex items-center gap-2">
+                              <span className="text-base select-none">🛡️</span>
+                              <span>
+                                <strong>Ασφαλιστική Δικλείδα:</strong> Εάν δεν τηρείται αυτό το μοντέλο και τα παραπάνω χαρακτηριστικά, η εφαρμογή μπλοκάρει υποχρεωτικά τη συνέχεια της οπτικοποίησης.
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <p className="muted text-xs text-slate-400 mb-1">
+                        {currentSelectedExercise.visualization.fixedVisualContext}
+                      </p>
+
+                      <p className="warning text-xs text-amber-300 font-mono mb-2">
+                        Κλειδωμένη αναφορά μοντέλου/φόντου: {currentSelectedExercise.visualization.referenceImage} · SHA-256{' '}
+                        {currentSelectedExercise.visualization.referenceSha256}
+                      </p>
+
+                      <p className="muted text-xs text-slate-400 mb-2">
+                        {currentSelectedExercise.visualization.promptTemplate}
+                      </p>
+
+                      <p className="muted text-xs text-slate-400 mb-4 italic">
+                        Ο player αναπαράγει έως 30 βήματα, με έως 15 μοναδικές εικόνες. Η επιστροφή επαναχρησιμοποιεί τα καρέ ανάποδα και το τελευταίο βήμα δείχνει την ίδια αρχική θέση.
+                      </p>
+
+                      <MotionValidation frames={currentSelectedExercise.visualization.frames} exerciseId={currentSelectedExercise.id} />
+
+
+                  </section>
+                );
+              })()}
 
                 <h2 className="text-2xl font-bold text-white mb-1">
                   {getExerciseName(currentSelectedExercise)}
@@ -878,6 +1107,9 @@ export const App: React.FC = () => {
                   {currentSelectedExercise.custom ? 'Custom · ' : ''}
                   {currentSelectedExercise.level || ''} · {currentSelectedExercise.category || 'Functional'}
                 </p>
+
+
+              
 
                 <div className="space-y-4 my-4">
                   <div>
@@ -950,74 +1182,9 @@ export const App: React.FC = () => {
                   </div>
                 )}
 
-                {/* Visualization Sequence and Frame Player */}
-                {currentSelectedExercise.visualization && (
-                  <section className="visualization-sequence mt-6 pt-6 border-t border-[#293d59]">
-                    <h3 className="text-lg font-semibold text-white mb-2">
-                      Οπτικοποίηση με περιγραφή καρέ · {currentSelectedExercise.visualization.frameCount} καρέ
-                    </h3>
+                <SofiaAICoach exercise={currentSelectedExercise} />
 
-                    <p className="muted text-xs text-slate-400 mb-1">
-                      {currentSelectedExercise.visualization.fixedVisualContext}
-                    </p>
-
-                    <p className="warning text-xs text-amber-300 font-mono mb-2">
-                      Κλειδωμένη αναφορά μοντέλου/φόντου: {currentSelectedExercise.visualization.referenceImage} · SHA-256{' '}
-                      {currentSelectedExercise.visualization.referenceSha256}
-                    </p>
-
-                    <p className="muted text-xs text-slate-400 mb-2">
-                      {currentSelectedExercise.visualization.promptTemplate}
-                    </p>
-
-                    <p className="muted text-xs text-slate-400 mb-4 italic">
-                      Δεν εμφανίζονται ή αποθηκεύονται φωτογραφίες εκτέλεσης. Ο player αναπαράγει διαδοχικά τις αναλυτικές περιγραφές· για οπτική αναπαραγωγή χρειάζονται εικόνες καρέ. Κάθε εργαλείο εικόνας χρησιμοποιεί το εγκεκριμένο μοντέλο και φόντο. Το τελευταίο καρέ επαναχρησιμοποιεί την αρχική εικόνα.
-                    </p>
-
-                    {/* Interactive Frame Player */}
-                    <FramePlayer sequence={currentSelectedExercise.visualization} />
-
-                    {/* Collapsible details for each frame */}
-                    <div className="space-y-2 my-6">
-                      <h4 className="text-sm font-semibold text-slate-200 uppercase tracking-wide">
-                        Αναλυτικά καρέ & Prompts
-                      </h4>
-                      {currentSelectedExercise.visualization.frames.map((frame) => (
-                        <details key={frame.frame}>
-                          <summary>
-                            Frame {frame.frame} — {frame.label}
-                          </summary>
-                          <p>
-                            <strong>Στάση σώματος: </strong>
-                            {frame.poseDescription}
-                          </p>
-                          <p>
-                            <strong>Αλλαγή από το προηγούμενο καρέ: </strong>
-                            {frame.changeFromPrevious || frame.transitionDescription}
-                          </p>
-                          {frame.sameImageAs && (
-                            <p className="text-amber-300 font-medium">
-                              Δεν παράγεται νέα εικόνα. Χρησιμοποιείται αυτούσια η εικόνα του Frame {frame.sameImageAs}.
-                            </p>
-                          )}
-                          <details className="mt-2 bg-[#0c1421] border-[#1e2f47]">
-                            <summary className="text-xs text-sky-300">Πλήρες prompt για το AI</summary>
-                            <p className="text-xs font-mono text-slate-300 whitespace-pre-wrap">{frame.prompt}</p>
-                          </details>
-                        </details>
-                      ))}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => handleExportPrompts(currentSelectedExercise)}
-                      className="bg-[#1e3b63] border-[#4873ab] text-white hover:border-sky-300"
-                    >
-                      Λήψη prompts όλων των καρέ (.txt)
-                    </button>
-                  </section>
-                )}
-              </article>
+</article>
             )}
 
             {/* PROGRAMS PANEL */}
@@ -1054,11 +1221,11 @@ export const App: React.FC = () => {
                   </div>
                 ) : (
                   currentSelectedProgram && (
-                    <article id="programDetail" className="card max-w-[900px] mx-auto p-6 bg-[#142136]">
+                    <article id="programDetail" className="card max-w-[900px] mx-auto p-6 bg-[#202020]">
                       <button
                         type="button"
                         onClick={() => setSelectedProgramId(null)}
-                        className="bg-[#28558b] hover:bg-[#346cb0] text-white mb-6"
+                        className="bg-[#4f4f4f] hover:bg-[#656565] text-white mb-6"
                       >
                         ← Επιστροφή στα προγράμματα
                       </button>
@@ -1075,14 +1242,14 @@ export const App: React.FC = () => {
                           const matchedId = b.activity.match(/\bfunctional-\d{3}\b/)?.[0];
                           const refExercise = matchedId ? savedExercises.find((x) => x.id === matchedId) : null;
                           return (
-                            <li key={idx} className="p-3 bg-[#111c2e] rounded-lg border border-[#22354e]">
+                            <li key={idx} className="p-3 bg-[#1b1b1b] rounded-lg border border-[#333333]">
                               <span className="font-semibold text-sky-300">{b.minutes}′</span> — {b.activity}
                               {refExercise && (
                                 <div className="mt-2 pl-4">
                                   <button
                                     type="button"
                                     onClick={() => jumpToExerciseFromProgram(refExercise.id)}
-                                    className="text-xs py-1.5 px-3 bg-[#193557] border-[#386296] text-sky-200 hover:text-white"
+                                    className="text-xs py-1.5 px-3 bg-[#323232] border-[#5d5d5d] text-sky-200 hover:text-white"
                                   >
                                     Προβολή άσκησης και περιγραφών καρέ ({refExercise.name})
                                   </button>
@@ -1100,7 +1267,7 @@ export const App: React.FC = () => {
 
             {/* DATA PANEL (IMPORT / EXPORT) */}
             {tab === 'data' && (
-              <section id="dataPanel" className="bg-[#142136] border border-[#2f4360] rounded-2xl p-6 max-w-[700px] mx-auto">
+              <section id="dataPanel" className="bg-[#202020] border border-[#414141] rounded-2xl p-6 max-w-[700px] mx-auto">
                 <h3 className="text-xl font-bold text-white mb-3">Διαχείριση Δεδομένων & Αντιγράφων</h3>
                 <p className="text-slate-300 text-sm leading-relaxed mb-6">
                   Εισαγωγή του αρχείου με τις 100 ασκήσεις και τα 10 προγράμματα. Συγχώνευση βάσει ID, χωρίς διαγραφή υπαρχόντων.
@@ -1111,12 +1278,12 @@ export const App: React.FC = () => {
                     id="export"
                     type="button"
                     onClick={handleExportJson}
-                    className="bg-[#1f4270] hover:bg-[#28558b] text-white font-medium"
+                    className="bg-[#3e3e3e] hover:bg-[#4f4f4f] text-white font-medium"
                   >
                     Εξαγωγή αντιγράφου JSON
                   </button>
 
-                  <label className="file-btn inline-flex items-center gap-2 cursor-pointer bg-[#182641] hover:border-[#83b8ff]">
+                  <label className="file-btn inline-flex items-center gap-2 cursor-pointer bg-[#252525] hover:border-[#b2b2b2]">
                     <span>Εισαγωγή JSON</span>
                     <input
                       ref={fileInputRef}
@@ -1140,3 +1307,4 @@ export const App: React.FC = () => {
     </div>
   );
 };
+

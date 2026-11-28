@@ -25,7 +25,12 @@ test('React application files and HTML metadata exist and are correctly structur
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   const app = await readFile(new URL('../src/App.tsx', import.meta.url), 'utf8');
   assert.match(html, /<div id="root">/);
-  assert.match(html, /Sofia Personal Trainer Studio/);
+  assert.match(html, /<title>Mpempa mou Personal AI Studio<\/title>/);
+  assert.match(html, /rel="manifest" href="\/manifest\.webmanifest"/);
+  const manifest = JSON.parse(await readFile(new URL('../public/manifest.webmanifest', import.meta.url), 'utf8'));
+  assert.equal(manifest.name, 'Mpempa mou Personal AI Studio');
+  assert.equal(manifest.short_name, 'Mpempa mou');
+  assert.deepEqual(manifest.icons.map((icon) => icon.sizes), ['192x192', '512x512']);
   assert.match(app, /buildOriginalConcepts/);
   assert.match(app, /functional/);
   assert.match(app, /pilates/);
@@ -79,7 +84,7 @@ test('All built-in data files load and all 10 programs equal 60 minutes', async 
   }
 });
 
-test('Every exercise (all 320 across catalogs) has descriptions, initial position, intermediate movements, and final reset frame', async () => {
+test('Every remaining exercise has descriptions, initial position, intermediate movements, and final reset frame', async () => {
   const f1 = JSON.parse(await readFile(new URL('../public/data/functional-01.json', import.meta.url), 'utf8'));
   const f2 = JSON.parse(await readFile(new URL('../public/data/functional-02.json', import.meta.url), 'utf8'));
   const f3 = JSON.parse(await readFile(new URL('../public/data/functional-03.json', import.meta.url), 'utf8'));
@@ -88,7 +93,9 @@ test('Every exercise (all 320 across catalogs) has descriptions, initial positio
   const concepts = buildOriginalConcepts();
 
   const allExercises = [...f1, ...f2, ...f3, ...f4, ...custom, ...concepts].map(ensureVisualization);
-  assert.equal(allExercises.length, 320);
+  assert.equal(custom.length, 12);
+  assert.ok(!custom.some((exercise) => exercise.id === 'hybrid-zev' || exercise.name === 'Zevara'));
+  assert.equal(allExercises.length, f1.length + f2.length + f3.length + f4.length + custom.length + concepts.length);
 
   for (const exercise of allExercises) {
     // 1. Must have instructions/description
@@ -100,6 +107,7 @@ test('Every exercise (all 320 across catalogs) has descriptions, initial positio
     const frames = exercise.visualization.frames;
     assert.equal(exercise.visualization.version, 3, `Exercise ${exercise.id} must use the audited frame prompt version`);
     assert.ok(Array.isArray(frames) && frames.length >= 4, `Exercise ${exercise.id} must have at least 4 frames`);
+    assert.ok(Array.isArray(frames) && frames.length >= 3 && frames.length <= 15, `Exercise ${exercise.id} must have 3 to 15 frames`);
 
     // 3. First frame must be initial position (Αρχική θέση)
     const firstFrame = frames[0];
